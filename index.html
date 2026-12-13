@@ -362,6 +362,15 @@ function ensureClient(name) {
   if (!S.data.clients.some((c) => lc(c.name) === lc(n))) S.data.clients.push({ id: newId(), name: n, address: '', phone: '', email: '' });
 }
 
+
+function lineTools(arr, i, redraw) {
+  const mv = (d) => { const j = i + d; if (j < 0 || j >= arr.length) return; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; redraw(); };
+  return el('div', { style: 'display:flex;gap:2px' },
+    el('button', { title: 'Sposta su', disabled: i === 0, onclick: () => mv(-1) }, '↑'),
+    el('button', { title: 'Sposta giù', disabled: i === arr.length - 1, onclick: () => mv(1) }, '↓'),
+    el('button', { title: 'Inserisci una riga sotto', onclick: () => { arr.splice(i + 1, 0, { d: '', q: 1, p: 0 }); redraw(); } }, '+'),
+    el('button', { class: 'danger', onclick: () => { arr.splice(i, 1); redraw(); } }, '✕'));
+}
 // ---------- finestra di modifica ----------
 function openDialog(title, build, onOk, okLabel) {
   const body = $('#dlgBody');
@@ -394,11 +403,11 @@ function editWork(orig, isNew) {
       (w.extraDays || []).map((e, i) => el('span', { class: 'pill' }, e, el('button', { onclick: () => { w.extraDays.splice(i, 1); redraw(); } }, '✕'))),
       el('input', { type: 'date', onchange: (ev) => { const v = fromISO(ev.target.value); if (v && v !== w.date && !w.extraDays.includes(v)) { w.extraDays.push(v); w.extraDays.sort((a, b) => (pDMY(a) || 0) - (pDMY(b) || 0)); redraw(); } } }));
     const lines = el('div', null,
-      (w.lines || []).map((l, i) => el('div', { style: 'display:grid;grid-template-columns:3fr 70px 100px 32px;gap:4px;margin-bottom:4px' },
+      (w.lines || []).map((l, i) => el('div', { style: 'display:grid;grid-template-columns:3fr 70px 100px 130px;gap:4px;margin-bottom:4px' },
         textField(() => l.d, (v) => l.d = v),
         textField(() => l.q, (v) => l.q = num(v), { mode: 'decimal' }),
         moneyField(() => l.p, (v) => l.p = v),
-        el('button', { class: 'danger', onclick: () => { w.lines.splice(i, 1); redraw(); } }, '✕'))),
+        lineTools(w.lines, i, redraw))),
       el('button', { onclick: () => { w.lines.push({ d: '', q: 1, p: 0 }); redraw(); } }, '+ Riga'),
       el('span', { class: 'muted', style: 'margin-left:8px' }, 'Descrizione · quantità · prezzo (usate quando crei un PDF)'));
     return el('div', null,
@@ -862,9 +871,9 @@ function editQuote(orig, isNew) {
   const redraw = () => { const nb = build(); box.replaceWith(nb); box = nb; };
   function build() {
     const lines = el('div', null,
-      st.lines.map((l, i) => el('div', { style: 'display:grid;grid-template-columns:3fr 70px 100px 32px;gap:4px;margin-bottom:4px' },
+      st.lines.map((l, i) => el('div', { style: 'display:grid;grid-template-columns:3fr 70px 100px 130px;gap:4px;margin-bottom:4px' },
         textField(() => l.d, (v) => l.d = v), textField(() => l.q, (v) => l.q = num(v), { mode: 'decimal' }),
-        moneyField(() => l.p, (v) => l.p = v), el('button', { class: 'danger', onclick: () => { st.lines.splice(i, 1); redraw(); } }, '✕'))),
+        moneyField(() => l.p, (v) => l.p = v), lineTools(st.lines, i, redraw))),
       el('button', { onclick: () => { st.lines.push({ d: '', q: 1, p: 0 }); redraw(); } }, '+ Riga'));
     return el('div', null,
       el('div', { class: 'grid3' },
