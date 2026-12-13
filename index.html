@@ -570,6 +570,7 @@ function viewWorks() {
       el('td', { class: 'right', style: 'white-space:nowrap' }, (w.payments || []).length ? eur(paidSum(w)) : (w.status === 'Pagato' ? eur(w.price) : '—')),
       el('td', { style: 'white-space:nowrap' },
         el('button', { onclick: () => editWork(w) }, 'Dettagli'), ' ',
+        invoiceBtn(w), ' ',
         el('button', { class: 'danger', title: 'Elimina', onclick: () => { if (confirm('Eliminare il lavoro di ' + (w.client || '(senza cliente)') + ' del ' + w.date + '?')) { d.works.splice(d.works.indexOf(w), 1); touch(); render(); } } }, '✕')));
     return tr;
   });
@@ -1037,12 +1038,19 @@ function nextInvoiceFor(date) {
   return date.getFullYear() > y ? 1 : (parseInt(c.nextInvoice, 10) || 1);
 }
 function invLabel(n, date) { return 'Fattura ' + (date.getFullYear() >= 2027 ? n + '/' + String(date.getFullYear()).slice(2) : n) + ' del ' + fDMY(date); }
-function registerInvoice(w) {
+function invoiceDocs(w) { return (w.docs || []).filter((l) => /^Fattura\b/i.test(l)); }
+function invoiceBtn(w) {
+  const have = invoiceDocs(w);
+  return have.length
+    ? el('button', { title: have[have.length - 1], onclick: () => previewInvoice(w, have[have.length - 1]) }, 'Vedi fattura')
+    : el('button', { class: w.billing === 'Fattura' && w.status === 'Da incassare' ? 'primary' : '', onclick: () => registerInvoice(w, true) }, 'Crea fattura');
+}
+function registerInvoice(w, thenPreview) {
   const x = { date: fDMY(new Date()), num: 0 };
   x.num = nextInvoiceFor(pDMY(x.date));
   let box;
   const build = () => el('div', null,
-    el('div', { class: 'muted' }, 'Registra la fattura per ' + (w.client || '') + ' – ' + (w.desc || '') + ' (' + eur(w.price) + '). Il PDF poi si crea dall\'app.'),
+    el('div', { class: 'muted' }, 'Crea la fattura per ' + (w.client || '') + ' – ' + (w.desc || '') + ' (' + eur(w.price) + '). Il PDF poi si crea dall\'app.'),
     el('div', { class: 'grid2' }, fld('Numero', textField(() => x.num, (v) => x.num = parseInt(v, 10) || 0, { mode: 'numeric' })), fld('Data', dateField(() => x.date, (v) => x.date = v))));
   box = build();
   openDialog('Registra fattura', () => box, () => {
@@ -1053,11 +1061,12 @@ function registerInvoice(w) {
     w.toInvoice = false; if (!w.billing) w.billing = 'Fattura';
     if (dt.getFullYear() > y || x.num >= (parseInt(c.nextInvoice, 10) || 1)) { if (dt.getFullYear() > y) c.invoiceYear = dt.getFullYear(); c.nextInvoice = x.num + 1; }
     touch(); render();
+    if (thenPreview) setTimeout(() => previewInvoice(w, w.docs[w.docs.length - 1]), 0);
   }, 'Registra');
 }
 function viewInvoices() {
   const d = S.data, c = d.company || {};
-  const todo = d.works.filter((w) => w.toInvoice);
+  const todo = d.works.filter((w) => w.toInvoice || (w.billing === 'Fattura' && w.status === 'Da incassare' && !invoiceDocs(w).length));
   const done = [];
   for (const w of d.works) for (const l of (w.docs || [])) if (/^Fattura\b/i.test(l)) done.push({ w, l });
   const key = (l) => { const m = l.match(/del (\d{2})\/(\d{2})\/(\d{4})/); const n = parseInt((l.match(/Fattura\s+(\d+)/i) || [])[1], 10) || 0; return (m ? m[3] + m[2] + m[1] : '') + String(n).padStart(6, '0'); };
@@ -1068,7 +1077,7 @@ function viewInvoices() {
     todo.length ? el('div', { class: 'scroll' }, el('table', null,
       el('thead', null, el('tr', null, ['Cliente', 'Lavoro', 'Importo', ''].map((h) => el('th', null, h)))),
       el('tbody', null, todo.map((w) => el('tr', null, el('td', null, w.client), el('td', null, w.desc || ''), el('td', { class: 'right' }, eur(w.price)),
-        el('td', { style: 'white-space:nowrap' }, el('button', { class: 'primary', onclick: () => registerInvoice(w) }, 'Registra fattura'), ' ',
+        el('td', { style: 'white-space:nowrap' }, el('button', { class: 'primary', onclick: () => registerInvoice(w, true) }, 'Crea fattura'), ' ',
           el('button', { onclick: () => { w.toInvoice = false; touch(); render(); } }, 'Non serve')))))))
       : el('p', { class: 'muted' }, 'Niente da fatturare.'),
     el('h3', null, 'Fatture emesse'),
