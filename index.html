@@ -1019,7 +1019,7 @@ function invoiceHtml(w, label, bollo) {
     + pay + (co.note ? '<div class="cn2">' + h(co.note) + '</div>' : '') + '</div>';
 }
 function previewInvoice(w, label) {
-  const st = { bollo: w.price > 77.47 };
+  const st = { bollo: w.invBollo !== undefined ? !!w.invBollo : w.price > 77.47 };
   const wrap = el('div', null), pv = el('div', null);
   const draw = () => { pv.innerHTML = '<style>' + QCSS + '</style>' + invoiceHtml(w, label, st.bollo); };
   wrap.append(el('label', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' },
@@ -1043,30 +1043,57 @@ function invoiceBtn(w) {
   const have = invoiceDocs(w);
   return have.length
     ? el('button', { title: have[have.length - 1], onclick: () => previewInvoice(w, have[have.length - 1]) }, 'Vedi fattura')
-    : el('button', { class: w.billing === 'Fattura' && w.status === 'Da incassare' ? 'primary' : '', onclick: () => registerInvoice(w, true) }, 'Crea fattura');
+    : el('button', { class: w.billing === 'Fattura' && w.status === 'Da incassare' ? 'primary' : '', onclick: () => registerInvoice(w) }, 'Crea fattura');
 }
-function registerInvoice(w, thenPreview) {
-  const x = { date: fDMY(new Date()), num: 0 };
-  x.num = nextInvoiceFor(pDMY(x.date));
+function registerInvoice(w) {
+  const d0 = new Date();
+  const lines0 = (w.lines || []).filter((l) => String(l.d || '').trim() || num(l.p));
+  const x = { date: fDMY(d0), num: nextInvoiceFor(d0), lines: lines0.length ? JSON.parse(JSON.stringify(lines0)) : [{ d: w.desc || '', q: 1, p: num(w.price) }], bollo: null, prev: false };
+  const tot = () => x.lines.reduce((a, l) => a + num(l.q) * num(l.p), 0);
   let box;
-  const build = () => el('div', null,
-    el('div', { class: 'muted' }, 'Crea la fattura per ' + (w.client || '') + ' – ' + (w.desc || '') + ' (' + eur(w.price) + '). Il PDF poi si crea dall\'app.'),
-    el('div', { class: 'grid2' }, fld('Numero', textField(() => x.num, (v) => x.num = parseInt(v, 10) || 0, { mode: 'numeric' })), fld('Data', dateField(() => x.date, (v) => x.date = v))));
+  const redraw = () => { const nb = build(); box.replaceWith(nb); box = nb; };
+  function build() {
+    if (x.bollo === null) x.bollo = tot() > 77.47;
+    const lines = el('div', null,
+      x.lines.map((l, i) => el('div', { style: 'display:grid;grid-template-columns:3fr 70px 100px 130px;gap:4px;margin-bottom:4px' },
+        textField(() => l.d, (v) => l.d = v), textField(() => l.q, (v) => l.q = num(v), { mode: 'decimal' }),
+        moneyField(() => l.p, (v) => l.p = v), lineTools(x.lines, i, redraw))),
+      el('button', { onclick: () => { x.lines.push({ d: '', q: 1, p: 0 }); redraw(); } }, '+ Riga'));
+    const dt = pDMY(x.date);
+    const pv = el('div', null);
+    if (x.prev && dt) pv.innerHTML = '<style>' + QCSS + '</style>' + invoiceHtml({ client: w.client, desc: w.desc, price: tot(), lines: x.lines }, invLabel(x.num, dt), x.bollo);
+    return el('div', null,
+      el('div', { class: 'muted' }, 'Fattura per ' + (w.client || '') + ' – ' + (w.desc || '')),
+      el('div', { class: 'grid2' }, fld('Numero', textField(() => x.num, (v) => x.num = parseInt(v, 10) || 0, { mode: 'numeric' })), fld('Data', dateField(() => x.date, (v) => x.date = v))),
+      fld('Righe della fattura', lines),
+      el('div', { class: 'bar' },
+        el('label', { style: 'display:flex;gap:8px;align-items:center' }, el('input', { type: 'checkbox', checked: !!x.bollo, onchange: (e) => { x.bollo = e.target.checked; redraw(); } }), 'Marca da bollo €2,00'),
+        el('span', { class: 'sp' }), el('strong', null, 'Totale ' + eur(tot() + (x.bollo ? 2 : 0))),
+        el('button', { onclick: () => { x.prev = !x.prev; redraw(); } }, x.prev ? 'Nascondi anteprima' : 'Anteprima')),
+      pv);
+  }
   box = build();
-  openDialog('Registra fattura', () => box, () => {
+  openDialog('Crea fattura', () => box, () => {
     const dt = pDMY(x.date);
     if (!dt || !x.num) { alert('Numero e data validi.'); return false; }
+    const lines = x.lines.filter((l) => String(l.d || '').trim() || num(l.p)).map((l) => ({ d: l.d, q: num(l.q) || 1, p: num(l.p) }));
+    if (!lines.length) { alert('Scrivi almeno una riga.'); return false; }
+    const t = lines.reduce((a, l) => a + l.q * l.p, 0);
+    if (Math.abs(t - num(w.price)) > 0.005 && confirm('Il totale della fattura (' + eur(t) + ') è diverso dall\'importo del lavoro (' + eur(w.price) + '). Aggiorno l\'importo del lavoro?')) { w.price = t; fixWork(w); }
+    w.lines = lines;
     const c = S.data.company, y = parseInt(c.invoiceYear, 10) || 2026;
-    w.docs = [...(w.docs || []), invLabel(x.num, dt)];
+    const label = invLabel(x.num, dt);
+    w.docs = [...(w.docs || []), label];
     w.toInvoice = false; if (!w.billing) w.billing = 'Fattura';
     if (dt.getFullYear() > y || x.num >= (parseInt(c.nextInvoice, 10) || 1)) { if (dt.getFullYear() > y) c.invoiceYear = dt.getFullYear(); c.nextInvoice = x.num + 1; }
+    w.invBollo = !!x.bollo;
     touch(); render();
-    if (thenPreview) setTimeout(() => previewInvoice(w, w.docs[w.docs.length - 1]), 0);
-  }, 'Registra');
+    setTimeout(() => previewInvoice(w, label), 0);
+  }, 'Registra e apri anteprima');
 }
 function viewInvoices() {
   const d = S.data, c = d.company || {};
-  const todo = d.works.filter((w) => w.toInvoice || (w.billing === 'Fattura' && w.status === 'Da incassare' && !invoiceDocs(w).length));
+  const todo = d.works.filter((w) => w.toInvoice || (w.billing === 'Fattura' && w.status === 'Da incassare' && !invoiceDocs(w).length && !w.noInvoice));
   const done = [];
   for (const w of d.works) for (const l of (w.docs || [])) if (/^Fattura\b/i.test(l)) done.push({ w, l });
   const key = (l) => { const m = l.match(/del (\d{2})\/(\d{2})\/(\d{4})/); const n = parseInt((l.match(/Fattura\s+(\d+)/i) || [])[1], 10) || 0; return (m ? m[3] + m[2] + m[1] : '') + String(n).padStart(6, '0'); };
@@ -1077,8 +1104,8 @@ function viewInvoices() {
     todo.length ? el('div', { class: 'scroll' }, el('table', null,
       el('thead', null, el('tr', null, ['Cliente', 'Lavoro', 'Importo', ''].map((h) => el('th', null, h)))),
       el('tbody', null, todo.map((w) => el('tr', null, el('td', null, w.client), el('td', null, w.desc || ''), el('td', { class: 'right' }, eur(w.price)),
-        el('td', { style: 'white-space:nowrap' }, el('button', { class: 'primary', onclick: () => registerInvoice(w, true) }, 'Crea fattura'), ' ',
-          el('button', { onclick: () => { w.toInvoice = false; touch(); render(); } }, 'Non serve')))))))
+        el('td', { style: 'white-space:nowrap' }, el('button', { class: 'primary', onclick: () => registerInvoice(w) }, 'Crea fattura'), ' ',
+          el('button', { onclick: () => { w.toInvoice = false; w.noInvoice = true; touch(); render(); } }, 'Non serve')))))))
       : el('p', { class: 'muted' }, 'Niente da fatturare.'),
     el('h3', null, 'Fatture emesse'),
     done.length ? el('div', { class: 'scroll' }, el('table', null,
