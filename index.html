@@ -934,11 +934,94 @@ function viewQuotes() {
         el('td', null, String(q.number)), el('td', null, q.date), el('td', null, q.client), el('td', null, q.title || q.desc || ''),
         el('td', { class: 'right' }, eur(quoteTotal(q))), el('td', null, q.status),
         el('td', { style: 'white-space:nowrap' },
-          el('button', { onclick: () => editQuote(q) }, 'Modifica'), ' ',
+          el('button', { onclick: () => previewQuote(q) }, 'Anteprima'), ' ', el('button', { onclick: () => editQuote(q) }, 'Modifica'), ' ',
           q.status === 'Da accettare' ? el('button', { onclick: () => acceptQuote(q) }, 'Accettato') : null, ' ',
           q.status === 'Da accettare' ? el('button', { onclick: () => { q.status = 'Rifiutato'; touch(); render(); } }, 'Rifiutato') : null, ' ',
           el('button', { class: 'danger', onclick: () => { if (confirm('Eliminare il preventivo ' + q.number + '?')) { d.quotes.splice(d.quotes.indexOf(q), 1); touch(); render(); } } }, '✕'))))))),
     list.length ? null : el('p', { class: 'muted' }, 'Nessun preventivo.'));
+}
+
+// ---------- Anteprima / PDF del preventivo (dal browser) ----------
+function quoteHtml(q) {
+  const co = S.data.company || {};
+  const h = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const flat = !q.items || !q.items.length || !!q.items[0].flat;
+  const total = quoteTotal(q);
+  const addr = String(q.address || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const cl = (S.data.clients || []).find((c) => lc(c.name) === lc(q.client)) || {};
+  const lines = addr.length ? addr : String(cl.address || '').split('\n').filter(Boolean);
+  const rows = flat
+    ? '<tr><td colspan="4" style="white-space:pre-wrap">' + h((q.items || []).map((l) => l.d).join('\n')) + '</td></tr>'
+    : (q.items || []).map((l, i) => '<tr class="' + (i % 2 ? 'z' : '') + '"><td>' + h(l.d) + '</td><td class="r">' + h(l.q) + '</td><td class="r">' + eur(l.p) + '</td><td class="r">' + eur(num(l.q) * num(l.p)) + '</td></tr>').join('');
+  const head = flat ? '<tr><th colspan="4">Descrizione</th></tr>' : '<tr><th>Articolo</th><th class="r">Quantità</th><th class="r">Prezzo</th><th class="r">Importo</th></tr>';
+  const bon = /bonifico/i.test(q.pay || '');
+  const pay = bon
+    ? '<div class="pay"><b>Istruzioni di pagamento</b><br>Bonifico bancario' + (co.holder ? '<br>Intestazione: ' + h(co.holder) : '') + (co.iban ? '<br><b>IBAN: ' + h(co.iban) + '</b>' : '') + '</div>'
+    : (q.pay ? '<div class="pay"><b>Pagamento:</b> ' + h(q.pay) + '</div>' : '');
+  return '<div class="paper">'
+    + '<div class="top"><div class="co"><img src="logo.png" alt="" onerror="this.remove()"><div><div class="nm">' + h(co.name || '') + '</div>'
+    + [co.vat ? 'P.IVA : ' + co.vat : '', co.taxCode ? 'C.F. ' + co.taxCode : '', co.phone, co.email, co.address, co.city].filter(Boolean).map((x) => '<div>' + h(x) + '</div>').join('') + '</div></div>'
+    + '<div class="cli"><small>PREVENTIVO PER</small><div class="cn">' + h(q.client) + '</div>' + lines.map((x) => '<div>' + h(x) + '</div>').join('') + '</div></div>'
+    + '<div class="bar2"><span>PREVENTIVO</span><span>N. ' + h(q.number) + ' &nbsp;|&nbsp; ' + h(q.date) + '</span></div>'
+    + (q.title ? '<div class="tt">' + h(q.title) + '</div>' : '')
+    + '<table class="it">' + head + rows + '</table>'
+    + '<div class="tot"><span>Totale preventivo</span><b>' + eur(total) + '</b></div>'
+    + (q.note ? '<div class="nt"><b>Note</b><div style="white-space:pre-wrap">' + h(q.note) + '</div></div>' : '')
+    + pay
+    + '<div class="vl">Preventivo valido 30 giorni dalla data di emissione.</div>'
+    + (co.note ? '<div class="cn2">' + h(co.note) + '</div>' : '') + '</div>';
+}
+const QCSS = '.paper{font:12px/1.35 "DejaVu Sans",Arial,sans-serif;color:#000;background:#fff;padding:24px;max-width:760px;margin:auto}.top{display:flex;gap:16px;justify-content:space-between}.co{display:flex;gap:8px;flex:5}.co img{height:62px}.nm{font-size:15px;font-weight:700;color:#15803d}.co div{font-size:11px}.co .nm{font-size:15px}.cli{flex:4;background:#e8f4ec;padding:10px}.cli small{color:#15803d;font-weight:700}.cn{font-size:14px;font-weight:700}.bar2{background:#15803d;color:#fff;font-weight:700;display:flex;justify-content:space-between;padding:7px 12px;margin-top:12px;font-size:15px}.tt{font-weight:700;font-size:14px;margin:10px 0}.it{width:100%;border-collapse:collapse;margin-top:10px}.it th{background:#15803d;color:#fff;text-align:left;padding:5px 8px}.it td{padding:5px 8px;vertical-align:top}.it tr.z td{background:#f3f7f4}.r{text-align:right}.tot{display:flex;justify-content:space-between;width:280px;margin:14px 0 0 auto;background:#e8f4ec;padding:10px;color:#15803d;font-size:14px;font-weight:700}.nt{margin-top:14px}.nt b{color:#15803d}.pay{border:1px solid #15803d;padding:10px;margin-top:14px;width:60%}.pay b:first-child{color:#15803d}.vl{margin-top:14px}.cn2{color:#777;font-size:10px;margin-top:14px}@media print{body{margin:0}}';
+function previewQuote(q) {
+  const wrap = el('div', null);
+  wrap.innerHTML = '<style>' + QCSS + '</style>' + quoteHtml(q);
+  openDialog('Anteprima preventivo ' + q.number, () => wrap, () => {
+    const w = window.open('', '_blank');
+    if (!w) { alert('Il browser ha bloccato la finestra: consentila e riprova.'); return false; }
+    w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Preventivo ' + q.number + ' - ' + String(q.client || '').replace(/[<>&"]/g, '') + '</title><style>' + QCSS + '</style></head><body>' + quoteHtml(q) + '</body></html>');
+    w.document.close();
+    setTimeout(() => w.print(), 400);
+  }, 'Stampa / salva PDF');
+}
+
+function invoiceHtml(w, label, bollo) {
+  const co = S.data.company || {};
+  const h = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const num2 = (label.match(/Fattura\s+([\d\/]+)/i) || [])[1] || '', dt = (label.match(/del (\d{2}\/\d{2}\/\d{4})/) || [])[1] || '';
+  const cl = (S.data.clients || []).find((c) => lc(c.name) === lc(w.client)) || {};
+  const useBill = cl.billTo && String(cl.billName || '').trim();
+  const name = useBill ? cl.billName.trim() : w.client;
+  const lines = useBill ? [cl.billAddress, cl.billTax ? 'C.F. / P.IVA ' + cl.billTax : ''].filter(Boolean) : String(cl.address || '').split('\n').filter(Boolean);
+  const items = (w.lines || []).filter((l) => String(l.d || '').trim() || num(l.p));
+  const its = items.length ? items : [{ d: w.desc || '', q: 1, p: w.price }];
+  const sub = its.reduce((a, l) => a + num(l.q) * num(l.p), 0);
+  const rows = its.map((l, i) => '<tr class="' + (i % 2 ? 'z' : '') + '"><td style="white-space:pre-wrap">' + h(l.d) + '</td><td class="r">' + h(l.q) + '</td><td class="r">' + eur(l.p) + '</td><td class="r">' + eur(num(l.q) * num(l.p)) + '</td></tr>').join('');
+  const pay = '<div class="pay"><b>Istruzioni di pagamento</b><br>Bonifico bancario' + (co.holder ? '<br>Intestazione: ' + h(co.holder) : '') + (co.iban ? '<br><b>IBAN: ' + h(co.iban) + '</b>' : '') + '</div>';
+  return '<div class="paper">'
+    + '<div class="top"><div class="co"><img src="logo.png" alt="" onerror="this.remove()"><div><div class="nm">' + h(co.name || '') + '</div>'
+    + [co.vat ? 'P.IVA : ' + co.vat : '', co.taxCode ? 'C.F. ' + co.taxCode : '', co.phone, co.email, co.address, co.city].filter(Boolean).map((x) => '<div>' + h(x) + '</div>').join('') + '</div></div>'
+    + '<div class="cli"><small>FATTURARE A</small><div class="cn">' + h(name) + '</div>' + lines.map((x) => '<div>' + h(x) + '</div>').join('') + '</div></div>'
+    + '<div class="bar2"><span>FATTURA</span><span>N. ' + h(num2) + ' &nbsp;|&nbsp; ' + h(dt) + '</span></div>'
+    + '<table class="it"><tr><th>Articolo</th><th class="r">Quantità</th><th class="r">Prezzo</th><th class="r">Importo</th></tr>' + rows + '</table>'
+    + (bollo ? '<div class="tot" style="background:none;color:#000;font-weight:400"><span>Marca da bollo</span><span>' + eur(2) + '</span></div>' : '')
+    + '<div class="tot"><span>Saldo dovuto</span><b>' + eur(sub + (bollo ? 2 : 0)) + '</b></div>'
+    + (bollo ? '<div class="cn2">Imposta di bollo assolta in modo virtuale ai sensi dell\'art. 15 D.P.R. 642/1972 e del D.M. 17/06/2014</div>' : '')
+    + pay + (co.note ? '<div class="cn2">' + h(co.note) + '</div>' : '') + '</div>';
+}
+function previewInvoice(w, label) {
+  const st = { bollo: w.price > 77.47 };
+  const wrap = el('div', null), pv = el('div', null);
+  const draw = () => { pv.innerHTML = '<style>' + QCSS + '</style>' + invoiceHtml(w, label, st.bollo); };
+  wrap.append(el('label', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:8px' },
+    el('input', { type: 'checkbox', checked: st.bollo, onchange: (e) => { st.bollo = e.target.checked; draw(); } }), 'Marca da bollo €2,00'), pv);
+  draw();
+  openDialog('Anteprima ' + label, () => wrap, () => {
+    const win = window.open('', '_blank');
+    if (!win) { alert('Il browser ha bloccato la finestra: consentila e riprova.'); return false; }
+    const n = (label.match(/Fattura\s+([\d\/]+)/i) || [])[1] || '';
+    win.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fattura ' + n.replace('/', '-') + ' - ' + String(w.client || '').replace(/[<>&"]/g, '') + '</title><style>' + QCSS + '</style></head><body>' + invoiceHtml(w, label, st.bollo) + '</body></html>');
+    win.document.close(); setTimeout(() => win.print(), 400);
+  }, 'Stampa / salva PDF');
 }
 function nextInvoiceFor(date) {
   const c = S.data.company, y = parseInt(c.invoiceYear, 10) || 2026;
@@ -983,7 +1066,7 @@ function viewInvoices() {
     done.length ? el('div', { class: 'scroll' }, el('table', null,
       el('thead', null, el('tr', null, ['Fattura', 'Cliente', 'Lavoro', 'Importo', ''].map((h) => el('th', null, h)))),
       el('tbody', null, done.map(({ w, l }) => el('tr', null, el('td', null, l), el('td', null, w.client), el('td', null, w.desc || ''), el('td', { class: 'right' }, eur(w.price)),
-        el('td', null, el('button', { class: 'danger', onclick: () => { if (confirm('Tolgo "' + l + '" dall\'elenco? (non cambia il numero progressivo)')) { w.docs.splice(w.docs.indexOf(l), 1); touch(); render(); } } }, '✕')))))))
+        el('td', { style: 'white-space:nowrap' }, el('button', { onclick: () => previewInvoice(w, l) }, 'Anteprima'), ' ', el('button', { class: 'danger', onclick: () => { if (confirm('Tolgo "' + l + '" dall\'elenco? (non cambia il numero progressivo)')) { w.docs.splice(w.docs.indexOf(l), 1); touch(); render(); } } }, '✕')))))))
       : el('p', { class: 'muted' }, 'Nessuna fattura.'));
 }
 
