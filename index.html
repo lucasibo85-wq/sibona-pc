@@ -1056,10 +1056,11 @@ function invoiceBtn(w) {
     ? el('button', { title: have[have.length - 1], onclick: () => previewInvoice(w, have[have.length - 1]) }, 'Vedi fattura')
     : el('button', { class: w.billing === 'Fattura' && w.status === 'Da incassare' ? 'primary' : '', onclick: () => registerInvoice(w) }, 'Crea fattura');
 }
-function registerInvoice(w) {
+function registerInvoice(w, editLabel) {
+  const em = editLabel ? editLabel.match(/^Fattura\s+(\S+)\s+del\s+(\d{2}\/\d{2}\/\d{4})/) : null;
   const d0 = new Date();
   const lines0 = (w.lines || []).filter((l) => String(l.d || '').trim() || num(l.p));
-  const x = { date: fDMY(d0), num: nextInvoiceFor(d0), lines: lines0.length ? JSON.parse(JSON.stringify(lines0)) : [{ d: w.desc || '', q: 1, p: num(w.price) }], bollo: null, prev: false };
+  const x = { date: em ? em[2] : fDMY(d0), num: em ? em[1] : nextInvoiceFor(d0), client: w.client, lines: lines0.length ? JSON.parse(JSON.stringify(lines0)) : [{ d: w.desc || '', q: 1, p: num(w.price) }], bollo: em && w.invBollo !== undefined ? !!w.invBollo : null, prev: false };
   const tot = () => x.lines.reduce((a, l) => a + num(l.q) * num(l.p), 0);
   let box;
   const redraw = () => { const nb = build(); box.replaceWith(nb); box = nb; };
@@ -1072,9 +1073,10 @@ function registerInvoice(w) {
       el('button', { onclick: () => { x.lines.push({ d: '', q: 1, p: 0 }); redraw(); } }, '+ Riga'));
     const dt = pDMY(x.date);
     const pv = el('div', null);
-    if (x.prev && dt) pv.innerHTML = '<style>' + QCSS + '</style>' + invoiceHtml({ client: w.client, desc: w.desc, price: tot(), lines: x.lines }, invLabel(x.num, dt), x.bollo);
+    if (x.prev && dt) pv.innerHTML = '<style>' + QCSS + '</style>' + invoiceHtml({ client: x.client, desc: w.desc, price: tot(), lines: x.lines }, invLabel(x.num, dt), x.bollo);
     return el('div', null,
-      el('div', { class: 'muted' }, 'Fattura per ' + (w.client || '') + ' – ' + (w.desc || '')),
+      el('div', { class: 'muted' }, 'Lavoro: ' + (w.desc || '')),
+      fld(em ? 'Cliente (cambia anche il cliente del lavoro)' : 'Cliente', textField(() => x.client, (v) => x.client = v, { list: 'clientNames' })),
       el('div', { class: 'grid2' }, fld('Numero', textField(() => x.num, (v) => x.num = parseInt(v, 10) || 0, { mode: 'numeric' })), fld('Data', dateField(() => x.date, (v) => x.date = v))),
       fld('Righe della fattura', lines),
       el('div', { class: 'bar' },
@@ -1084,7 +1086,7 @@ function registerInvoice(w) {
       pv);
   }
   box = build();
-  openDialog('Crea fattura', () => box, () => {
+  openDialog(em ? 'Modifica fattura' : 'Crea fattura', () => box, () => {
     const dt = pDMY(x.date);
     if (!dt || !x.num) { alert('Numero e data validi.'); return false; }
     const lines = x.lines.filter((l) => String(l.d || '').trim() || num(l.p)).map((l) => ({ d: l.d, q: num(l.q) || 1, p: num(l.p) }));
@@ -1093,14 +1095,22 @@ function registerInvoice(w) {
     if (Math.abs(t - num(w.price)) > 0.005 && confirm('Il totale della fattura (' + eur(t) + ') è diverso dall\'importo del lavoro (' + eur(w.price) + '). Aggiorno l\'importo del lavoro?')) { w.price = t; fixWork(w); }
     w.lines = lines;
     const c = S.data.company, y = parseInt(c.invoiceYear, 10) || 2026;
-    const label = invLabel(x.num, dt);
-    w.docs = [...(w.docs || []), label];
-    w.toInvoice = false; if (!w.billing) w.billing = 'Fattura';
-    if (dt.getFullYear() > y || x.num >= (parseInt(c.nextInvoice, 10) || 1)) { if (dt.getFullYear() > y) c.invoiceYear = dt.getFullYear(); c.nextInvoice = x.num + 1; }
+    const label = em ? 'Fattura ' + x.num + ' del ' + fDMY(dt) : invLabel(x.num, dt);
+    if (String(x.client || '').trim() && x.client.trim() !== w.client) { w.client = x.client.trim(); ensureClient(w.client); }
+    if (em) {
+      if (label !== editLabel && S.data.works.some((k) => (k.docs || []).includes(label))) { alert('Esiste già una fattura con questo numero e questa data.'); return false; }
+      for (const k of S.data.works) if ((k.docs || []).includes(editLabel)) k.docs = k.docs.map((e) => e === editLabel ? label : e);
+      const next = parseInt(c.nextInvoice, 10) || 1, oldN = parseInt(em[1], 10) || 0, newN = parseInt(x.num, 10) || 0;
+      if (newN && dt.getFullYear() === y && (oldN === next - 1 || newN >= next)) c.nextInvoice = newN + 1;
+    } else {
+      w.docs = [...(w.docs || []), label];
+      w.toInvoice = false; if (!w.billing) w.billing = 'Fattura';
+      if (dt.getFullYear() > y || x.num >= (parseInt(c.nextInvoice, 10) || 1)) { if (dt.getFullYear() > y) c.invoiceYear = dt.getFullYear(); c.nextInvoice = x.num + 1; }
+    }
     w.invBollo = !!x.bollo;
     touch(); render();
     setTimeout(() => previewInvoice(w, label), 0);
-  }, 'Registra e apri anteprima');
+  }, em ? 'Salva e apri anteprima' : 'Registra e apri anteprima');
 }
 function renameInvoice(w, l) {
   const m = l.match(/^Fattura\s+(\S+)\s+del\s+(\d{2}\/\d{2}\/\d{4})/);
@@ -1155,7 +1165,7 @@ function viewInvoices() {
     done.length ? el('div', { class: 'scroll' }, el('table', null,
       el('thead', null, el('tr', null, ['Fattura', 'Cliente', 'Lavoro', 'Importo', ''].map((h) => el('th', null, h)))),
       el('tbody', null, done.map(({ w, l }) => el('tr', null, el('td', null, l), el('td', null, w.client), el('td', null, w.desc || ''), el('td', { class: 'right' }, eur(w.price)),
-        el('td', { style: 'white-space:nowrap' }, el('button', { onclick: () => previewInvoice(w, l) }, 'Anteprima'), ' ', el('button', { onclick: () => renameInvoice(w, l) }, 'Cambia numero'), ' ', el('button', { class: 'danger', title: 'Elimina fattura', onclick: () => deleteInvoice(w, l) }, 'Elimina')))))))
+        el('td', { style: 'white-space:nowrap' }, el('button', { onclick: () => previewInvoice(w, l) }, 'Anteprima'), ' ', el('button', { class: 'primary', onclick: () => registerInvoice(w, l) }, 'Modifica'), ' ', el('button', { onclick: () => renameInvoice(w, l) }, 'Cambia numero'), ' ', el('button', { class: 'danger', title: 'Elimina fattura', onclick: () => deleteInvoice(w, l) }, 'Elimina')))))))
       : el('p', { class: 'muted' }, 'Nessuna fattura.'));
 }
 
