@@ -1091,6 +1091,39 @@ function registerInvoice(w) {
     setTimeout(() => previewInvoice(w, label), 0);
   }, 'Registra e apri anteprima');
 }
+function renameInvoice(w, l) {
+  const m = l.match(/^Fattura\s+(\S+)\s+del\s+(\d{2}\/\d{2}\/\d{4})/);
+  if (!m) return;
+  const x = { num: m[1], date: m[2] };
+  let box;
+  box = el('div', null, el('div', { class: 'grid2' },
+    fld('Numero', textField(() => x.num, (v) => x.num = v.trim())), fld('Data', dateField(() => x.date, (v) => x.date = v))),
+    el('div', { class: 'muted' }, 'Cambia il numero nell\'elenco. Se hai già fatto il PDF con il vecchio numero, rifallo.'));
+  openDialog('Cambia numero fattura', () => box, () => {
+    const dt = pDMY(x.date);
+    if (!x.num || !dt) { alert('Numero e data validi.'); return false; }
+    const nl = 'Fattura ' + x.num + ' del ' + fDMY(dt);
+    if (nl === l) return;
+    if (S.data.works.some((k) => (k.docs || []).includes(nl))) { alert('Esiste già una fattura con questo numero e questa data.'); return false; }
+    const c = S.data.company, next = parseInt(c.nextInvoice, 10) || 1, cy = parseInt(c.invoiceYear, 10) || 2026;
+    const oldN = parseInt(m[1], 10) || 0, newN = parseInt(x.num, 10) || 0;
+    for (const k of S.data.works) if ((k.docs || []).includes(l)) k.docs = k.docs.map((e) => e === l ? nl : e);
+    if (newN && dt.getFullYear() === cy && (oldN === next - 1 || newN >= next)) c.nextInvoice = newN + 1;
+    touch(); render();
+  }, 'Salva');
+}
+function deleteInvoice(w, l) {
+  const n = parseInt((l.match(/Fattura\s+(\d+)/i) || [])[1], 10) || 0;
+  const y = parseInt((l.match(/del \d{2}\/\d{2}\/(\d{4})/) || [])[1], 10) || 0;
+  const c = S.data.company, next = parseInt(c.nextInvoice, 10) || 1, cy = parseInt(c.invoiceYear, 10) || 2026;
+  const last = n && n === next - 1 && y === cy;
+  const msg = 'Elimino "' + l + '"?\n' + (last ? 'È l\'ultima emessa: il prossimo numero tornerà ' + n + '.' : 'NON è l\'ultima emessa: il numero ' + n + ' resterà un buco e il prossimo numero non cambia.');
+  if (!confirm(msg)) return;
+  w.docs.splice(w.docs.indexOf(l), 1);
+  if (last) c.nextInvoice = n;
+  if (!invoiceDocs(w).length) { w.invBollo = undefined; w.noInvoice = false; }
+  touch(); render();
+}
 function viewInvoices() {
   const d = S.data, c = d.company || {};
   const todo = d.works.filter((w) => w.toInvoice || (w.billing === 'Fattura' && w.status === 'Da incassare' && !invoiceDocs(w).length && !w.noInvoice));
@@ -1111,7 +1144,7 @@ function viewInvoices() {
     done.length ? el('div', { class: 'scroll' }, el('table', null,
       el('thead', null, el('tr', null, ['Fattura', 'Cliente', 'Lavoro', 'Importo', ''].map((h) => el('th', null, h)))),
       el('tbody', null, done.map(({ w, l }) => el('tr', null, el('td', null, l), el('td', null, w.client), el('td', null, w.desc || ''), el('td', { class: 'right' }, eur(w.price)),
-        el('td', { style: 'white-space:nowrap' }, el('button', { onclick: () => previewInvoice(w, l) }, 'Anteprima'), ' ', el('button', { class: 'danger', onclick: () => { if (confirm('Tolgo "' + l + '" dall\'elenco? (non cambia il numero progressivo)')) { w.docs.splice(w.docs.indexOf(l), 1); touch(); render(); } } }, '✕')))))))
+        el('td', { style: 'white-space:nowrap' }, el('button', { onclick: () => previewInvoice(w, l) }, 'Anteprima'), ' ', el('button', { onclick: () => renameInvoice(w, l) }, 'Cambia numero'), ' ', el('button', { class: 'danger', title: 'Elimina fattura', onclick: () => deleteInvoice(w, l) }, 'Elimina')))))))
       : el('p', { class: 'muted' }, 'Nessuna fattura.'));
 }
 
