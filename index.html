@@ -921,14 +921,90 @@ function editQuote(orig, isNew) {
     touch(); render();
   });
 }
+const mLabel = (ym) => { const p = String(ym || '').split('-'); const m = parseInt(p[1], 10); return m >= 1 && m <= 12 ? MESI[m - 1] + ' ' + p[0] : ''; };
+function qVoci(q) { return (q.items || []).map((l, i) => i).filter((i) => String(q.items[i].d || '').trim()); }
+function qTimes(q, i) { const t = (q.times || [])[i]; return t > 0 ? t : 1; }
+function qDone(q) {
+  const m = {};
+  for (const w of S.data.works) {
+    const r = String(w.qref || '');
+    if (!r.startsWith(q.id + '|')) continue;
+    for (const x of r.split('|').pop().split(',')) { const i = parseInt(x, 10); if (!isNaN(i)) m[i] = (m[i] || 0) + 1; }
+  }
+  return m;
+}
+function vShort(q, i) { const t = String(q.items[i].d || '').trim().replace(/\s+/g, ' ').replace(/^[-–•\s]+/, ''); return t.length > 60 ? t.slice(0, 57) + '…' : t; }
+function quoteSetup(q) {
+  const voci = qVoci(q);
+  const tm = {}; voci.forEach((i) => tm[i] = qTimes(q, i));
+  const cl = (S.data.clients || []).find((c) => lc(c.name) === lc(q.client));
+  const half = Math.round(quoteTotal(q) / 2 * 100) / 100;
+  const x = { month: q.month || '', contract: !!(cl && cl.contract), a: cl && cl.contract && cl.cA ? cl.cA : half, b: cl && cl.contract && cl.cB ? cl.cB : Math.round((quoteTotal(q) - half) * 100) / 100 };
+  const now = new Date(), months = [];
+  for (let k = 0; k < 24; k++) { const d = new Date(now.getFullYear(), now.getMonth() + k, 1); months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+  if (x.month && !months.includes(x.month)) months.unshift(x.month);
+  let box;
+  const redraw = () => { const nb = build(); box.replaceWith(nb); box = nb; };
+  function build() {
+    return el('div', null,
+      el('div', { class: 'muted' }, 'Preventivo ' + q.number + ' – ' + q.client + ' – ' + eur(quoteTotal(q))),
+      fld('Mese previsto dei lavori', el('select', { onchange: (e) => x.month = e.target.value },
+        [['', 'Non lo so ancora'], ...months.map((m) => [m, mLabel(m)])].map((o) => el('option', { value: o[0], selected: x.month === o[0] }, o[1])))),
+      voci.length ? el('div', null, el('strong', null, 'Quante volte si fa ogni voce'),
+        voci.map((i) => el('div', { style: 'display:grid;grid-template-columns:1fr 70px;gap:6px;margin:4px 0;align-items:center' },
+          el('span', null, vShort(q, i)), textField(() => tm[i], (v) => tm[i] = Math.max(1, parseInt(v, 10) || 1), { mode: 'numeric' })))) : null,
+      el('label', { style: 'display:flex;gap:8px;align-items:center;margin:10px 0' },
+        el('input', { type: 'checkbox', checked: x.contract, onchange: (e) => { x.contract = e.target.checked; redraw(); } }),
+        'Condominio con contratto (acconto giugno, saldo novembre; interventi a 0 €)'),
+      x.contract ? el('div', { class: 'grid2' }, fld('Acconto €', moneyField(() => x.a, (v) => x.a = v)), fld('Saldo €', moneyField(() => x.b, (v) => x.b = v))) : null);
+  }
+  box = build();
+  openDialog('Preventivo accettato', () => box, () => {
+    q.month = x.month;
+    q.times = (q.items || []).map((l, i) => tm[i] || 1);
+    if (x.contract) {
+      ensureClient(q.client);
+      const c = S.data.clients.find((k) => lc(k.name) === lc(q.client));
+      if (c) { c.contract = true; c.cA = num(x.a); c.cB = num(x.b); }
+    }
+    touch(); render();
+  }, 'Salva');
+}
 function acceptQuote(q) {
-  if (q.workId && S.data.works.some((w) => w.id === q.workId)) { alert('Esiste già un lavoro per questo preventivo.'); return; }
-  if (!confirm('Segno il preventivo come accettato e creo il lavoro in "Lavori"?')) return;
-  const w = blankWork(fDMY(new Date()));
-  w.id = newId(); w.client = q.client; w.desc = q.title || q.desc || ('Preventivo ' + q.number); w.price = quoteTotal(q);
-  w.status = 'Programmato'; w.notes = 'Da preventivo n. ' + q.number;
-  S.data.works.push(w); fixWork(w);
-  q.status = 'Accettato'; q.workId = w.id; touch(); render();
+  if (!confirm('Segno il preventivo come accettato? Non creo nessun lavoro: gli interventi li programmi dopo.')) return;
+  q.status = 'Accettato'; touch(); render();
+  setTimeout(() => quoteSetup(q), 0);
+}
+function planVisit(q) {
+  const voci = qVoci(q), done = qDone(q), sel = new Set();
+  const x = { date: fDMY(new Date()) };
+  let box;
+  const redraw = () => { const nb = build(); box.replaceWith(nb); box = nb; };
+  function build() {
+    return el('div', null,
+      fld('Giorno', dateField(() => x.date, (v) => x.date = v)),
+      el('strong', null, 'Cosa fai quel giorno'),
+      voci.map((i) => el('label', { style: 'display:flex;gap:8px;align-items:center;margin:4px 0' },
+        el('input', { type: 'checkbox', checked: sel.has(i), onchange: (e) => { e.target.checked ? sel.add(i) : sel.delete(i); } }),
+        vShort(q, i) + '  (fatto ' + (done[i] || 0) + ' su ' + qTimes(q, i) + ')')));
+  }
+  box = build();
+  openDialog('Programma intervento – ' + q.client, () => box, () => {
+    if (!sel.size) { alert('Spunta almeno una voce.'); return false; }
+    if (!pDMY(x.date)) { alert('Scrivi una data valida.'); return false; }
+    const order = [...sel].sort((a, b) => a - b);
+    const w = blankWork(x.date);
+    w.id = newId(); w.client = q.client; w.price = 0; w.status = 'Programmato';
+    w.desc = order.map((i) => vShort(q, i) + ' (' + ((done[i] || 0) + 1) + ' su ' + qTimes(q, i) + ')').join(', ');
+    w.qref = q.id + '|' + order.join(',');
+    S.data.works.push(w); fixWork(w); touch(); render();
+  }, 'Crea intervento');
+}
+function quoteProgress(q) {
+  if (q.status !== 'Accettato') return '';
+  const done = qDone(q), voci = qVoci(q);
+  const tot = voci.reduce((a, i) => a + qTimes(q, i), 0), d = voci.reduce((a, i) => a + Math.min(done[i] || 0, qTimes(q, i)), 0);
+  return ' • ' + (q.month ? mLabel(q.month) + ' • ' : '') + (tot ? d + '/' + tot + ' fatti' : '');
 }
 function viewQuotes() {
   const d = S.data, f = S.f;
@@ -942,10 +1018,10 @@ function viewQuotes() {
       el('thead', null, el('tr', null, ['N.', 'Data', 'Cliente', 'Titolo', 'Totale', 'Stato', ''].map((h) => el('th', null, h)))),
       el('tbody', null, list.map((q) => el('tr', null,
         el('td', null, String(q.number)), el('td', null, q.date), el('td', null, q.client), el('td', null, q.title || q.desc || ''),
-        el('td', { class: 'right' }, eur(quoteTotal(q))), el('td', null, q.status),
+        el('td', { class: 'right' }, eur(quoteTotal(q))), el('td', null, q.status + quoteProgress(q)),
         el('td', { style: 'white-space:nowrap' },
           el('button', { onclick: () => previewQuote(q) }, 'Anteprima'), ' ', el('button', { onclick: () => editQuote(q) }, 'Modifica'), ' ',
-          q.status === 'Da accettare' ? el('button', { onclick: () => acceptQuote(q) }, 'Accettato') : null, ' ',
+          q.status !== 'Accettato' ? el('button', { onclick: () => acceptQuote(q) }, 'Accettato') : el('button', { class: 'primary', onclick: () => planVisit(q) }, 'Programma intervento'), ' ', q.status === 'Accettato' ? el('button', { onclick: () => quoteSetup(q) }, 'Impostazioni') : null, ' ',
           q.status === 'Da accettare' ? el('button', { onclick: () => { q.status = 'Rifiutato'; touch(); render(); } }, 'Rifiutato') : null, ' ',
           el('button', { class: 'danger', onclick: () => { if (confirm('Eliminare il preventivo ' + q.number + '?')) { d.quotes.splice(d.quotes.indexOf(q), 1); touch(); render(); } } }, '✕'))))))),
     list.length ? null : el('p', { class: 'muted' }, 'Nessun preventivo.'));
